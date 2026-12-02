@@ -49,11 +49,11 @@ def _validate(name: str, gaia_id, release: str) -> tuple[str, str, int]:
         # These would be parsed as a Gaia id or a release prefix instead
         raise ValueError(
             f"alias {name!r} is ambiguous: it must not be only digits "
-            "or start with a release name like 'DR3'"
+            "or start with a release name like 'DR4'"
         )
     release = release.upper()
     if not _RELEASE_RE.match(release):
-        raise ValueError(f"invalid release {release!r}, expected e.g. 'DR3'")
+        raise ValueError(f"invalid release {release!r}, expected e.g. 'DR4'")
     try:
         source_id = int(gaia_id)
     except (TypeError, ValueError):
@@ -142,7 +142,7 @@ def _ensure_loaded() -> None:
 
 
 # --- public API ------------------------------------------------------------
-def add_alias(name: str, gaia_id: int | str, release: str = "DR3") -> None:
+def add_alias(name: str, gaia_id: int | str, release: str = "DR4") -> None:
     """Register ``name`` as an alias for ``gaia_id`` and save it to disk.
 
     Source ids are specific for each Gaia release, so the same alias can have
