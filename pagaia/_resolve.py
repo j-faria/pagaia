@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from importlib.util import find_spec
+import importlib.util
 import re
 from dataclasses import dataclass, field
-from functools import lru_cache
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
-from . import _simbad
+from . import _batch, _datalink, _simbad
 from ._aliases import add_alias, get_ids
 from ._columns import ColumnAccessor
 
@@ -16,9 +15,18 @@ _DIGITS_RE = re.compile(r"^[0-9]+$")
 
 @dataclass(frozen=True)
 class TableSpec:
-    """Where to look for a given release in a given module."""
-    table: str                  # e.g. "gaiadr3.gaia_source"
+    """Where to look for a given release in a given module.
+
+    Ordinary tables are queried with ADQL on ``table``. For DataLink products
+    (epoch time series, not available through TAP) set ``retrieval_type``;
+    then ``table`` is only a label.
+    """
+    table: str                                 # e.g. "gaiadr3.gaia_source"
     id_column: str = "source_id"
+    retrieval_type: str | None = None          # e.g. "EPOCH_ASTROMETRY" (DataLink)
+    archive_release: str | None = None         # e.g. "Gaia DR4" (DataLink)
+    data_structure: str = 'DATAMODEL_STANDARD' # DataLink data structure (DATAMODEL_STANDARD or DATAMODEL_GAIA)
+    target_cls: type | None = None             # default: Target / SeriesTarget
 
 
 @dataclass
@@ -27,7 +35,7 @@ class Target:
     release: str
     source_id: int
     table: str
-    data: Any # astropy.table.Row
+    data: Any                   # astropy.table.Row
     meta: dict = field(default_factory=dict)
 
     @property
@@ -55,43 +63,26 @@ class Target:
 
     def __repr__(self) -> str:
         return f"<Target {self.release}_{self.source_id} ({self.table})>"
-    
-    def __get_name__(self):
-        import inspect
-        frame = inspect.currentframe().f_back.f_back   # the caller of summary()
-        ns = {**frame.f_globals, **frame.f_locals}
-        try:
-            return [
-                k for k, v in ns.items() 
-                if v is self if not k.startswith("_")
-            ][0]
-        except IndexError:
-            return None
 
-    def summary(self, columns=None, var=None):
-        DEFAULT_COLUMNS = ["source_id", "radial_velocity"]
-        var = var or self.__get_name__() or "self"
-        length = max(
-            len(col) for col in (columns or DEFAULT_COLUMNS) 
-            if col in self.data.colnames
-        )
-        length += len(var)
-        for col in columns or DEFAULT_COLUMNS:
-            if col in self.data.colnames:
-                item = f"{var}[{col!r}]"
-                print(f"{item:<{length+4}} = {self.data[col]}")
 
-@lru_cache(maxsize=256)
-def _fetch(table: str, id_column: str, source_id: int):
-    # Imported lazily so `import pagaia` stays fast and offline-safe.
-    from astroquery.gaia import Gaia
+class SeriesTarget(Target):
+    """
+    A source with a time series (DataLink product): ``data`` is an astropy Table
+    """
 
-    # source_id is an int (validated by the regex), so no injection risk.
-    query = f"SELECT * FROM {table} WHERE {id_column} = {source_id}"
-    result = Gaia.launch_job_async(query).get_results()
-    if len(result) == 0:
-        raise LookupError(f"source_id {source_id} not found in {table}") from None
-    return result[0]
+    def __repr__(self) -> str:
+        return (f"<{type(self).__name__} {self.release}_{self.source_id} "
+                f"({self.table}, {len(self.data)} rows)>")
+
+
+class EpochTarget(SeriesTarget):
+    """Epoch astrometry: one row per transit of the source."""
+
+    def bin(self, *args, **kwargs):
+        """Bin the epoch astrometry; see :func:`pagaia._binning.bin_epochs`."""
+        from ._binning import bin_epochs
+
+        return bin_epochs(self.data, *args, **kwargs)
 
 
 def _release_number(release: str) -> int:
@@ -99,23 +90,26 @@ def _release_number(release: str) -> int:
 
 
 def _is_submodule(module_name: str, name: str) -> bool:
-    """True for e.g. `nss` in `from pagaia import nss`, which must not hit SIMBAD."""
+    """
+    True for e.g. `nss` in `from pagaia import nss`, which must not hit Simbad
+    """
     try:
-        return find_spec(f"{module_name}.{name}") is not None
+        return importlib.util.find_spec(f"{module_name}.{name}") is not None
     except (ImportError, ValueError, AttributeError):
         return False
 
 
-
-def make_getattr(
+def make_api(
     module_name: str,
     specs: dict[str, TableSpec],
-    fetch: Callable[[str, str, int], Any] = _fetch,
+    fetch_many: Callable[[str, str, list[int]], dict[int, Any]] = _batch.fetch_many,
+    fetch_series: Callable[[TableSpec, list[int]], dict[int, Any]] = _datalink.fetch_series,
     lookup: Callable[[str], dict[str, int]] = _simbad.resolve,
-) -> Callable[[str], Target]:
-    """Build a module-level ``__getattr__``.
+    default_release: str = "DR4",
+) -> tuple[Callable[[str], Target], Callable[..., list[Target]]]:
+    """Build ``(__getattr__, query_many)`` for a module.
 
-    Supported names:
+    ``__getattr__`` supports names like:
       * ``DR3_4472832130942575872``  explicit release + Gaia id
       * ``DR3_Barnards_Star``        explicit release + alias
       * ``Barnards_Star``            alias; uses the newest release (among the
@@ -124,6 +118,8 @@ def make_getattr(
     Names that are not known aliases are looked up in SIMBAD (``lookup``) and
     the Gaia ids found are saved as aliases, so each name is resolved over the
     network only once per machine.
+
+    ``default_release`` is used for bare ids in ``query_many``
     """
 
     def simbad_ids(rest: str, known: dict[str, int]) -> dict[str, int]:
@@ -139,7 +135,8 @@ def make_getattr(
                 pass  # not usable as an alias name, but still good for this call
         return {**known, **found}
 
-    def __getattr__(name: str) -> Target:
+    def resolve(name: str) -> tuple[str, int]:
+        """Turn a name into ``(release, source_id)``; raises AttributeError."""
         # Dunder probes (__path__, __wrapped__, ...) must never hit the alias
         # registry, because normalization would strip the underscores.
         if name.startswith("__") and name.endswith("__"):
@@ -155,35 +152,110 @@ def make_getattr(
             )
 
         if release is not None and _DIGITS_RE.match(rest):
-            source_id = int(rest)
-        else:
-            ids = get_ids(rest)
+            return release, int(rest)
+
+        ids = get_ids(rest)
+        if not ids:
+            ids = simbad_ids(rest, ids)
             if not ids:
-                ids = simbad_ids(rest, ids)
-                if not ids:
-                    raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
+                raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
+        if release is None:
+            # Newest supported release for which the alias has an id.
+            candidates = sorted(specs, key=_release_number, reverse=True)
+            release = next((r for r in candidates if r in ids), None)
             if release is None:
-                # Newest supported release for which the alias has an id.
-                candidates = sorted(specs, key=_release_number, reverse=True)
-                release = next((r for r in candidates if r in ids), None)
-                if release is None:
-                    raise AttributeError(
-                        f"alias {rest!r} has ids for {', '.join(sorted(ids))} but "
-                        f"module {module_name!r} only supports {', '.join(sorted(specs))}"
-                    )
-            elif release not in ids:
-                # The alias may have been cached before this release existed
-                # (e.g. DR4): ask SIMBAD again for the missing release.
-                ids = simbad_ids(rest, ids)
-                if release not in ids:
-                    raise AttributeError(
-                        f"alias {rest!r} has no {release} source_id "
-                        f"(registered: {', '.join(sorted(ids))})"
-                    )
-            source_id = ids[release]
+                raise AttributeError(
+                    f"alias {rest!r} has ids for {', '.join(sorted(ids))} but "
+                    f"module {module_name!r} only supports {', '.join(sorted(specs))}"
+                )
+        elif release not in ids:
+            # The alias may have been cached before this release existed
+            # (e.g. DR4): ask SIMBAD again for the missing release.
+            ids = simbad_ids(rest, ids)
+            if release not in ids:
+                raise AttributeError(
+                    f"alias {rest!r} has no {release} source_id "
+                    f"(registered: {', '.join(sorted(ids))})"
+                )
+        return release, ids[release]
 
-        spec = specs[release]
-        row = fetch(spec.table, spec.id_column, source_id)
-        return Target(release, source_id, spec.table, row)
+    def load_targets(pairs: list[tuple[str, int]], missing: str = "raise") -> list[Target]:
+        """Load ``(release, source_id)`` pairs with one request per release."""
+        by_release: dict[str, list[int]] = {}
+        for release, source_id in pairs:
+            by_release.setdefault(release, []).append(source_id)
 
-    return __getattr__
+        data: dict[str, dict[int, Any]] = {}
+        for release, ids in by_release.items():
+            spec = specs[release]
+            if spec.retrieval_type:
+                data[release] = fetch_series(spec, ids)
+            else:
+                data[release] = fetch_many(spec.table, spec.id_column, ids)
+
+        absent = [(r, i) for r, i in pairs if i not in data[r]]
+        if absent and missing == "raise":
+            raise LookupError(
+                f"{len(absent)} source(s) not found: "
+                + ", ".join(f"{r}_{i} ({specs[r].table})" for r, i in absent)
+            )
+        targets = []
+        for release, source_id in pairs:
+            if source_id in data[release]:
+                spec = specs[release]
+                cls = spec.target_cls or (SeriesTarget if spec.retrieval_type else Target)
+                targets.append(cls(release, source_id, spec.table, data[release][source_id]))
+        return targets
+
+    def __getattr__(name: str) -> Target:
+        # The query runs right away, so a missing source fails at import time.
+        return load_targets([resolve(name)])[0]
+
+    def query_many(
+        items: Iterable[int | str], release: str | None = None, missing: str = "raise"
+    ) -> list[Target]:
+        """Fetch many sources with one archive request per release.
+
+        ``items`` may mix Gaia ids (int or digit string), names such as
+        ``"DR3_123"`` and aliases / SIMBAD-resolvable names. 
+        
+        Returns the Targets in input order. 
+        
+        Bare ids use ``release`` (default ``default_release``). 
+        
+        With ``missing="skip"`` sources that are not found are dropped instead
+        of raising ``LookupError``.
+        """
+        if missing not in ("raise", "skip"):
+            raise ValueError("missing must be 'raise' or 'skip'")
+        if release is not None:
+            release = release.upper()
+            if release not in specs:
+                raise ValueError(
+                    f"module {module_name!r} has no data for release {release!r}; "
+                    f"available: {', '.join(sorted(specs))}"
+                )
+        bare = release or (default_release if default_release in specs
+                           else max(specs, key=_release_number))
+
+        pairs: list[tuple[str, int]] = []
+        for item in items:
+            text = str(item).strip()
+            if _DIGITS_RE.match(text):
+                text = f"{bare}_{text}"
+            elif release is not None and not _RELEASE_PREFIX_RE.match(text):
+                text = f"{release}_{text}"
+            try:
+                pairs.append(resolve(text))
+            except AttributeError as exc:
+                raise ValueError(str(exc)) from None
+        return load_targets(pairs, missing)
+
+    return __getattr__, query_many
+
+
+def make_getattr(*args, **kwargs) -> Callable[[str], Target]:
+    """
+    Backward-compatible wrapper: just the module-level ``__getattr__``
+    """
+    return make_api(*args, **kwargs)[0]
