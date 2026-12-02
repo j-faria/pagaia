@@ -122,7 +122,7 @@ def _reload() -> None:
     _ALIASES.clear()
     for names, gaia_id in _BUILTIN:
         for name in names:
-            key, release, sid = _validate(name, gaia_id, "DR3")
+            key, release, sid = _validate(name, gaia_id, "DR4")
             _ALIASES.setdefault(key, {})[release] = sid
     for key, entry in _read_file(path).items():
         try:
