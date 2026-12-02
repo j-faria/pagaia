@@ -36,7 +36,7 @@ def fetch_many(table: str, id_column: str, ids: Iterable[int]) -> dict[int, Any]
             chunk = missing[start:start + _CHUNK]
             # Only ints reach the query, so there is no injection risk.
             query = f"SELECT * FROM {table} WHERE {id_column} IN ({', '.join(map(str, chunk))})"
-            for row in Gaia.launch_job(query, verbose=True).get_results():
+            for row in Gaia.launch_job(query).get_results():
                 sid = int(row[id_column])
                 if sid not in found:  # if a table has several rows per id, keep the first
                     found[sid] = row
