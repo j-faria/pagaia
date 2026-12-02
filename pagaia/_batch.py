@@ -4,6 +4,10 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import Any, Iterable
 
+from ._auth import get_gaia
+from ._http import call_with_retry
+
+
 _CHUNK = 1000        # ids per ADQL query (sync jobs are capped at 2000 rows)
 _CACHE_SIZE = 4096   # rows kept in memory
 
@@ -29,14 +33,16 @@ def fetch_many(table: str, id_column: str, ids: Iterable[int]) -> dict[int, Any]
 
     if missing:
         # Imported lazily so `import pagaia` stays fast and offline-safe.
-        from astroquery.gaia import Gaia
-        Gaia.login() # TODO: implement better login logic
+        Gaia = get_gaia()
 
         for start in range(0, len(missing), _CHUNK):
             chunk = missing[start:start + _CHUNK]
             # Only ints reach the query, so there is no injection risk.
             query = f"SELECT * FROM {table} WHERE {id_column} IN ({', '.join(map(str, chunk))})"
-            for row in Gaia.launch_job(query).get_results():
+            rows = call_with_retry(
+                lambda: Gaia.launch_job(query).get_results(), f"TAP query on {table}"
+            )
+            for row in rows:
                 sid = int(row[id_column])
                 if sid not in found:  # if a table has several rows per id, keep the first
                     found[sid] = row

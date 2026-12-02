@@ -4,6 +4,9 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
+from ._auth import get_gaia
+from ._http import call_with_retry
+
 _CHUNK = 200  # sources per DataLink request
 
 
@@ -15,21 +18,22 @@ def fetch_series(spec, ids: Iterable[int]) -> dict[int, Any]:
     Sources without the product are simply absent from the result.
     """
     # Imported lazily so `import pagaia` stays fast and offline-safe.
-    from astroquery.gaia import Gaia
-    Gaia.login() # TODO: implement better login logic
+    Gaia = get_gaia()
 
     wanted = list(dict.fromkeys(int(i) for i in ids))
     out: dict[int, Any] = {}
     for start in range(0, len(wanted), _CHUNK):
         chunk = wanted[start:start + _CHUNK]
-        result = Gaia.load_data(
-            ids=chunk,
-            data_release=spec.archive_release,
-            retrieval_type=spec.retrieval_type,
-            data_structure=spec.data_structure,
-            format="votable",
-            # verbose=True,
-            # output_file=None,
+        result = call_with_retry(
+            lambda: Gaia.load_data(
+                ids=chunk,
+                data_release=spec.archive_release,
+                retrieval_type=spec.retrieval_type,
+                data_structure=spec.data_structure,
+                format="votable",
+                # verbose=True,
+            ),
+            f"DataLink {spec.retrieval_type}"
         )
         wanted_set = set(chunk)
         for key, products in result.items():

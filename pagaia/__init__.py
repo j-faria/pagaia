@@ -11,6 +11,7 @@ except PackageNotFoundError:
     __version__ = None
 
 from ._aliases import add_alias, list_aliases
+from ._auth import login, logout
 from . import _resolve
 from .epoch import query_many
 
