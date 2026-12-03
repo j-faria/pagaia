@@ -14,7 +14,7 @@ pip install pagaia
 ### To use
 
 ```python
-from pagaia import DR3_4472832130942575872 as barnard
+from pagaia import DR4_4472832822427129472 as barnard
 
 from pagaia.nss import DR3_1712614124767394816 as gaia3
 ```
