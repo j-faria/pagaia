@@ -92,12 +92,19 @@ def resolve(name: str) -> dict[str, int]:
         except SimbadUnavailable as exc:
             _down_until[server] = time.monotonic() + _RETRY_AFTER
             warnings.warn(
-                f"SIMBAD server {server} failed for {query!r} ({exc}); "
+                f"SIMBAD server {server} failed for {query!r}; "
                 f"skipping it for {_RETRY_AFTER / 60:.0f} minutes",
                 stacklevel=3,
             )
             continue
         # An empty answer from a working server is a real answer: don't ask the mirror.
         _cache[key] = found
+
+        # hack while DR4 ids don't show up in Simbad
+        if 'DR4' not in found and 'DR3' in found:
+            found['DR4'] = found['DR3']
+
         return dict(found)
-    return {}  # every server is down; not cached, so we retry later
+
+    # every server is down; not cached, so we retry later
+    return {}  
