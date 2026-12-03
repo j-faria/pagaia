@@ -57,7 +57,17 @@ class Target:
         url = "https://simbad.cfa.harvard.edu/simbad/sim-id?Ident={}"
         name = f"Gaia+{self.release}+{self.source_id}"
         return url.format(name)
-    
+
+    def summary(self):
+        import numpy as np
+        L = max([len(c) for c in self.columns])
+        for c in self.columns:
+            if c == 'correlations':
+                print(f'{c:>{L}s} : [...]')
+                continue
+            v = self.data[c]
+            print(f'{c:>{L}s} : {v}')
+
     def __getitem__(self, key: str):
         return self.data[key]
 
