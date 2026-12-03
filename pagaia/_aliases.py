@@ -23,7 +23,7 @@ _RELEASE_PREFIX_RE = re.compile(r"^dr\d+")
 
 # --- built-in aliases (Gaia DR3 source_ids) --------------------------------
 _BUILTIN = [
-    (("Barnard's Star", "Barnard"), 4472832130942575872),
+    (("Barnard's Star", "Barnard"), 4472832822427129472),
     (("Proxima Centauri", "Proxima Cen", "Proxima"), 5853498713190525696),
     (("Wolf 359",), 3864972938605115520),
     (("TRAPPIST-1",), 2635476908753563008),
