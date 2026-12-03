@@ -1,6 +1,6 @@
-from ._resolve import TableSpec, make_getattr
+from ._resolve import TableSpec, make_api
 
-__getattr__ = make_getattr(
+__getattr__, query_many = make_api(
     __name__,
     {
         "DR4": TableSpec("gaiadr4.nss_two_body_orbit"),
