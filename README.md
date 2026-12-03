@@ -29,11 +29,32 @@ pagaia.add_alias('my favorite star', 123456789)
 from pagaia import my_favorite_star
 ```
 
-or querying Simbad
+or querying Simbad first to resolve target names
 
 ```python
 from pagaia import HD10180
 ```
+
+---
+
+### What it does
+
+This package is a simple wrapper around the Gaia archive and the many tables
+available there:
+
+```python
+from pagaia       import DR4_4472832822427129472  # --> gaiadr4.gaia_source
+from pagaia.nss   import DR4_4472832822427129472  # --> gaiadr4.nss_two_body_orbit
+from pagaia.epoch import DR4_4472832822427129472  # --> gaiadr4.epoch_astrometry
+```
+
+It is also possible to query more than one source ID simultaneously:
+
+```python
+from pagaia import query_many, query_many_nss, query_many_epoch
+G = query_many([123, 456, 789])
+```
+
 
 ---
 
@@ -101,3 +122,4 @@ Same for information from the NSS
  'astrometric_jitter'
 ]
 ```
+
