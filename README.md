@@ -11,6 +11,14 @@
 pip install pagaia
 ```
 
+
+> **Note**
+>
+> For obvious reasons, this package is currently under heavy development and
+> new releases are frequently being published. Update often!
+
+
+
 ### To use
 
 ```python
