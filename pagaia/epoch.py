@@ -16,7 +16,7 @@ __getattr__, query_many = make_api(
         "DR4": TableSpec(
             "gaiadr4.epoch_astrometry",
             retrieval_type="EPOCH_ASTROMETRY",
-            archive_release="Gaia DR4",  # unverified until DR4 is online
+            archive_release="Gaia DR4",
             target_cls=EpochTarget,
         ),
     },
