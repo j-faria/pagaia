@@ -189,7 +189,11 @@ def make_api(
                 )
         return release, ids[release]
 
-    def load_targets(pairs: list[tuple[str, int]], missing: str = "raise") -> list[Target]:
+    def load_targets(
+            pairs: list[tuple[str, int]], 
+            missing: str = "raise",
+            verbose: bool = False,
+        ) -> list[Target]:
         """Load ``(release, source_id)`` pairs with one request per release."""
         by_release: dict[str, list[int]] = {}
         for release, source_id in pairs:
@@ -199,9 +203,9 @@ def make_api(
         for release, ids in by_release.items():
             spec = specs[release]
             if spec.retrieval_type:
-                data[release] = fetch_series(spec, ids)
+                data[release] = fetch_series(spec, ids, verbose)
             else:
-                data[release] = fetch_many(spec.table, spec.id_column, ids)
+                data[release] = fetch_many(spec.table, spec.id_column, ids, verbose)
 
         absent = [(r, i) for r, i in pairs if i not in data[r]]
         if absent and missing == "raise":
@@ -222,7 +226,10 @@ def make_api(
         return load_targets([resolve(name)])[0]
 
     def query_many(
-        items: Iterable[int | str], release: str | None = None, missing: str = "raise"
+        items: Iterable[int | str], 
+        release: str | None = None, 
+        missing: str = "raise",
+        verbose: bool = False,
     ) -> list[Target]:
         """Fetch many sources with one archive request per release.
 
@@ -259,7 +266,7 @@ def make_api(
                 pairs.append(resolve(text))
             except AttributeError as exc:
                 raise ValueError(str(exc)) from None
-        return load_targets(pairs, missing)
+        return load_targets(pairs, missing, verbose)
 
     return __getattr__, query_many
 

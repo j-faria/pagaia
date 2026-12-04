@@ -27,7 +27,7 @@ def _unparsable_field(exc: Exception) -> str | None:
     return m[1] if m else None
 
 
-def _run_query(Gaia, table: str, id_column: str, chunk: list[int]):
+def _run_query(Gaia, table: str, id_column: str, chunk: list[int], verbose: bool = False):
     """``SELECT * ... WHERE id IN (...)``, leaving out columns astropy cannot parse.
 
     The archive may declare an invalid size for some column (seen in DR4:
@@ -46,7 +46,7 @@ def _run_query(Gaia, table: str, id_column: str, chunk: list[int]):
         query = f"SELECT {select} FROM {table} WHERE {id_column} IN ({ids})"
         try:
             return call_with_retry(
-                lambda: Gaia.launch_job(query).get_results(), f"TAP query on {table}"
+                lambda: Gaia.launch_job(query, verbose=verbose).get_results(), f"TAP query on {table}"
             )
         except ValueError as exc:
             name = _unparsable_field(exc)
@@ -62,7 +62,7 @@ def _run_query(Gaia, table: str, id_column: str, chunk: list[int]):
     raise RuntimeError(f"too many unreadable columns in {table}: {sorted(_BAD_COLUMNS[table])}")
 
 
-def fetch_many(table: str, id_column: str, ids: Iterable[int]) -> dict[int, Any]:
+def fetch_many(table: str, id_column: str, ids: Iterable[int], verbose: bool = False) -> dict[int, Any]:
     """Return ``{source_id: row}`` for the ids that exist in ``table``.
 
     Rows already fetched in this session come from an in-memory cache; the
@@ -85,7 +85,7 @@ def fetch_many(table: str, id_column: str, ids: Iterable[int]) -> dict[int, Any]
 
         for start in range(0, len(missing), _CHUNK):
             chunk = missing[start:start + _CHUNK]
-            rows = _run_query(Gaia, table, id_column, chunk)
+            rows = _run_query(Gaia, table, id_column, chunk, verbose)
             for row in rows:
                 sid = int(row[id_column])
                 if sid not in found:  # if a table has several rows per id, keep the first
