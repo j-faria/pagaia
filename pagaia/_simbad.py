@@ -14,12 +14,41 @@ _RETRY_AFTER = 300.0  # seconds to leave a failing server alone
 # the main server at CDS (Strasbourg) first, then the CfA (Harvard) mirror.
 _DEFAULT_SERVERS = ("simbad.cds.unistra.fr", "simbad.harvard.edu")
 
+KNOWN_TRANSLATIONS = {
+    'Teegarden': 'GAT1370',
+    "Smethells20": 'TIC464410508',
+}
+
 _cache: dict[str, dict[str, int]] = {}  # every answer SIMBAD gave this session
 _down_until: dict[str, float] = {}      # server -> time before which we skip it
 
 
 class SimbadUnavailable(RuntimeError):
     """SIMBAD could not be reached or returned an error."""
+
+
+def translate(star: str) -> str:
+    import re
+
+    # known translations
+    if star in KNOWN_TRANSLATIONS:
+        return KNOWN_TRANSLATIONS[star]
+
+    # regex translations
+    if 'NGC' in star:
+        NGC_match = re.match(r'NGC([\s\d]+)No([\s\d]+)', star)
+        if NGC_match:
+            cluster = NGC_match.group(1).replace(' ', '')
+            target = NGC_match.group(2).replace(' ', '')
+            return f'Cl* NGC {cluster} MMU {target}'
+    if 'IC' in star:
+        IC_match = re.match(r'IC([\s\d]+)No([\s\d]+)', star)
+        if IC_match:
+            cluster = IC_match.group(1).replace(' ', '')
+            target = IC_match.group(2).replace(' ', '')
+            return f'Cl* IC {cluster} MMU {target}'
+
+    return star
 
 
 def _servers() -> list[str]:
@@ -79,6 +108,7 @@ def resolve(name: str) -> dict[str, int]:
     if os.environ.get("PAGAIA_SIMBAD", "1").lower() in {"0", "false", "no", "off"}:
         return {}
 
+    name = translate(name)
     key = normalize(name)
     if key in _cache:
         return dict(_cache[key])
