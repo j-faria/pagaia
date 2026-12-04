@@ -31,6 +31,8 @@ __getattr__, query_many = make_api(
 # Batch queries for the other tables, importable from the top level too.
 from .epoch import query_many as query_many_epoch  # noqa: E402
 from .nss import query_many as query_many_nss  # noqa: E402
+from .rvs import query_many as query_many_rvs  # noqa: E402
 
-query_many_nss.__name__ = "query_many_nss"
 query_many_epoch.__name__ = "query_many_epoch"
+query_many_nss.__name__ = "query_many_nss"
+query_many_rvs.__name__ = "query_many_rvs"

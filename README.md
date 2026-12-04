@@ -46,6 +46,7 @@ available there:
 from pagaia       import DR4_4472832822427129472  # --> gaiadr4.gaia_source
 from pagaia.nss   import DR4_4472832822427129472  # --> gaiadr4.nss_two_body_orbit
 from pagaia.epoch import DR4_4472832822427129472  # --> gaiadr4.epoch_astrometry
+from pagaia.rvs   import DR4_4472832822427129472  # --> gaiadr4.epoch_parameters_rvs_single
 ```
 
 It is also possible to query more than one source ID simultaneously:
