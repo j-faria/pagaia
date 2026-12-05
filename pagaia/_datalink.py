@@ -10,7 +10,7 @@ from ._http import call_with_retry
 _CHUNK = 200  # sources per DataLink request
 
 
-def fetch_series(spec, ids: Iterable[int]) -> dict[int, Any]:
+def fetch_series(spec, ids: Iterable[int], verbose: bool = False) -> dict[int, Any]:
     """Return ``{source_id: astropy Table}`` for the ids that have the product.
 
     ``spec`` is a TableSpec with ``retrieval_type`` (e.g. "EPOCH_PHOTOMETRY"),
@@ -24,17 +24,19 @@ def fetch_series(spec, ids: Iterable[int]) -> dict[int, Any]:
     out: dict[int, Any] = {}
     for start in range(0, len(wanted), _CHUNK):
         chunk = wanted[start:start + _CHUNK]
-        result = call_with_retry(
-            lambda: Gaia.load_data(
+        result = Gaia.load_data(
+        # call_with_retry(
+            # lambda: 
                 ids=chunk,
                 data_release=spec.archive_release,
                 retrieval_type=spec.retrieval_type,
                 data_structure=spec.data_structure,
                 format="votable",
-                # verbose=True,
-            ),
-            f"DataLink {spec.retrieval_type}"
-        )
+                verbose=verbose,
+            )
+        # ,
+            # f"DataLink {spec.retrieval_type}"
+        # )
         wanted_set = set(chunk)
         for key, products in result.items():
             # Keys look like "EPOCH_PHOTOMETRY-Gaia DR3 <source_id>.xml": the id is
