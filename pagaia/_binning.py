@@ -21,6 +21,74 @@ def save_table(filename, df):
                header=' '.join(df.columns))
 
 
+
+# ------------------------------------------------------------------
+# STEP 1: AstroTransitSigmaClipping
+# ------------------------------------------------------------------
+# Reject outlying CCD observations independently for each transit.
+#
+# Requirements:
+#   - At least 5 valid CCD observations before clipping.
+#   - The median AL position is used as the central value.
+#   - The scatter is estimated from the MAD:
+#
+#       MAD = median(|x_i - median(x)|)
+#
+#       sigma = 1.4826 * MAD
+#
+#     The factor 1.4826 makes the MAD consistent with the standard deviation for
+#     normally distributed data.
+#
+#   - Reject observations further than 3 sigma from the median.
+#   - At least 5 observations must remain after clipping. Otherwise, reject the
+#     entire transit.
+#
+# If MAD == 0, the estimated scatter is zero. In that case, only observations
+# exactly equal to the median are retained. This is an explicit convention for
+# the degenerate MAD case.
+
+MIN_CCD_BEFORE_CLIPPING = 5
+MIN_CCD_AFTER_CLIPPING = 5
+CLIPPING_SIGMA = 3.0
+MAD_NORMALIZATION = 1.4826
+
+def sigma_clip_transit(group):
+    """Return a boolean mask identifying valid CCD observations.
+
+    The mask is indexed like the input group. If the transit does not
+    satisfy either minimum-observation requirement, all observations
+    are rejected.
+    """
+
+    x = group['centroid_pos_al'].to_numpy()
+
+    # Reject the entire transit if there are too few CCD observations
+    # before applying the clipping algorithm.
+    if len(x) < MIN_CCD_BEFORE_CLIPPING:
+        return np.zeros(len(x), dtype=bool)
+
+    # Robust central position and robust estimate of the scatter.
+    median = np.median(x)
+    mad = np.median(np.abs(x - median))
+    sigma = MAD_NORMALIZATION * mad
+
+    # Identify observations within the clipping threshold.
+    if sigma > 0:
+        keep = np.abs(x - median) <= CLIPPING_SIGMA * sigma
+    else:
+        keep = (x == median)
+
+    # A transit must retain at least 5 CCD observations.
+    # Otherwise, reject the entire transit rather than keeping
+    # a potentially unreliable partial transit.
+    if np.count_nonzero(keep) < MIN_CCD_AFTER_CLIPPING:
+        return np.zeros(len(x), dtype=bool)
+
+    return keep
+
+
+
+
 def bin_epochs(table, output_file=None, **kwargs):
     """Bin the epoch astrometry in ``table`` (one row per transit).
 
@@ -36,8 +104,6 @@ def bin_epochs(table, output_file=None, **kwargs):
     nu_eff_used_in_astrometry are per transit. ra0, dec0 and
     agis_source_excess_noise are per source (repeated on every row).
     """
-    # TODO: not very efficient yet
-    from scipy.stats import binned_statistic
     import pandas as pd
 
     RA, DEC = None, None
@@ -56,9 +122,12 @@ def bin_epochs(table, output_file=None, **kwargs):
     def per_ccd(col, dtype, fill): 
         stacked = np.ma.vstack(list(table[col].values)).astype(dtype)
         assert stacked.shape[1] == 10, 'expected SM + AF1-AF9'
-        return stacked[:, 1:].filled(fill) 
+        # this would remove SM, but used_by_agis_al filter takes care of that
+        # return stacked[:, 1:].filled(fill) 
+        # get the stacked 10 CCD values
+        return stacked.filled(fill) 
 
-    obs_time_tcb = per_ccd('obs_time_tcb', float, np.nan)
+    obs_time_tcb = per_ccd('obs_time_tcb', int, 0)
     n_ccd = obs_time_tcb.shape[1] 
 
     def per_transit(values): 
@@ -75,66 +144,202 @@ def bin_epochs(table, output_file=None, **kwargs):
         'transit_id':            per_transit(table['transit_id']),
     })
 
-    df = df.sort_values('obs_time_mjd', kind='stable', ignore_index=True) 
-
+    # Remove CCD observations containing non-finite floating-point quantities.
+    # This includes the AL position, its formal uncertainty, observation time,
+    # scan angle and parallax factor.
+    #
+    # The AL uncertainty must also be strictly positive because it will be used
+    # to calculate inverse-variance weights (1 / sigma^2).
     finite = np.isfinite(df.select_dtypes('float')).all(axis=1) 
-    df = df[finite]
+    df = df[finite].copy()
+    df = df[df['centroid_pos_error_al'] > 0].copy()
+    print(len(df), 'valid CCD observations (counting SM)')
 
-    print(len(df), 'CCD observations')
-
+    # Keep only CCD observations actually used by AGIS in the AL solution.
+    # Across-scan observations are therefore not included in the binning.
     df = df[df['used_by_agis_al']] 
-
     print(len(df), 'used by AGIS')
 
-    transit_id = df['transit_id'].to_numpy(dtype=np.int64)
+    # Sort 
+    df = df.sort_values('obs_time_mjd', kind='stable', ignore_index=True) 
 
-    uid, indices, label = np.unique(transit_id,
-                                    return_index=True,
-                                    return_inverse=True)
+    # Preserve the AGIS-selected CCD table for the function return value
+    # and optional output. Following filters operate on a copy.
+    df_agis = df.copy()
 
-    bins = np.arange(uid.size + 1) - 0.5
-    
-    def binned(values, statistic):
-        result = binned_statistic(label, values, statistic=statistic, bins=bins)
-        assert np.array_equal(result.binnumber, label + 1), 'something went wrong...'
-        return result.statistic
 
-    
-    time = binned(df['obs_time_mjd'].to_numpy(), 'mean')
-
-    
-    position = df['centroid_pos_al'].to_numpy()
-    position_binned = binned(position, 'median')
-
-    seed, nboot = 42, 100    
-    rng = np.random.default_rng(seed) 
-    def bootstrap_error(x):
-        medians = np.median(
-            rng.choice(x, size=(nboot, x.size), replace=True), 
-            axis=1
-        )
-        return np.std(medians)
-
-    error_binned = binned(position, bootstrap_error)
-
-    
-    floor = binned(df['ipd_error_al'].to_numpy(),
-                   lambda x: np.median(x) / np.sqrt(x.size))
-    error_binned = np.maximum(error_binned, floor)
-
-    binned_df = pd.DataFrame({
-        'obs_time_mjd':          time,
-        'centroid_pos_al':       position_binned,
-        'centroid_pos_error_al': error_binned,
-        'scan_pos_angle':        df['scan_pos_angle'].to_numpy()[indices], 
-        'parallax_factor_al':    df['parallax_factor_al'].to_numpy()[indices],
-        'transit_id':            uid,
-    }).sort_values('obs_time_mjd', ignore_index=True) 
-
-    print(len(binned_df), 'after binning')
+    # move transit_id column to last before saving
+    df_agis['transit_id'] = df_agis.pop('transit_id')
 
     if output_file is not None:
         print('saving to', output_file)
-        save_table(output_file, binned_df)
+        save_table(output_file, df_agis)
 
-    return (RA, DEC), df, binned_df
+    # STEP 1: AstroTransitSigmaClipping
+    # ---------------------------------
+
+    # Apply the clipping independently to every transit.
+    keep_mask = np.zeros(len(df), dtype=bool)
+
+    for transit_id, group in df.groupby('transit_id', sort=False):
+        indices = group.index.to_numpy()
+        keep_mask[indices] = sigma_clip_transit(group)
+
+    df_clipped = df.loc[keep_mask].copy()
+
+    rejected_ccd = len(df) - len(df_clipped)
+
+    msg = f'{len(df_clipped)} CCD observations after sigma clipping'
+    msg += f' {rejected_ccd} CCF observations were rejected'
+    print(msg)
+
+    print(
+        df['transit_id'].nunique() - df_clipped['transit_id'].nunique(),
+        'transits rejected by sigma clipping'
+    )
+
+
+    # ------------------------------------------------------------------
+    # STEP 2: TransitTooCloseObmtFilter
+    # ------------------------------------------------------------------
+    # Reject both transits when two consecutive astrometric transits are
+    # separated by less than the expected time separation between Gaia's two
+    # fields of view, allowing for a tolerance.
+    #
+    # Gaia's basic angle is approximately 106.5 degrees and its nominal
+    # spin rate is 60 arcsec/s. This corresponds to:
+    #
+    #   106.5 deg * 3600 arcsec/deg / 60 arcsec/s = 6390 s
+    #
+    #   expected separation = 106.5 minutes = 1.775 hours.
+    #
+    # With a tolerance of 0.1 hours, the minimum allowed separation is:
+    #
+    #   1.775 - 0.1 = 1.675 hours.
+    #
+    # Both transits in a pair violating this condition are rejected.
+
+    EXPECTED_FOV_SEPARATION_HOURS = 106.5 / 60.0
+    FOV_SEPARATION_TOLERANCE_HOURS = 0.1
+
+    MIN_TRANSIT_SEPARATION_HOURS = EXPECTED_FOV_SEPARATION_HOURS - FOV_SEPARATION_TOLERANCE_HOURS
+
+    # Calculate one representative time per transit.
+    # At this stage, the unweighted mean is sufficient for identifying
+    # temporally close pairs.
+    transit_times = (
+        df_clipped.groupby('transit_id', sort=False)['obs_time_mjd']
+        .mean()
+        .sort_values()
+    )
+
+    # Consecutive transit time differences, converted from days to hours.
+    transit_ids = transit_times.index.to_numpy()
+    times = transit_times.to_numpy()
+    delta_t_hours = np.diff(times) * 24.0
+
+    # Find all adjacent pairs that violate the minimum separation.
+    too_close = delta_t_hours < MIN_TRANSIT_SEPARATION_HOURS
+
+    # Reject BOTH members of every offending pair.
+    rejected_transits = set()
+
+    for i in np.flatnonzero(too_close):
+        rejected_transits.add(transit_ids[i])
+        rejected_transits.add(transit_ids[i + 1])
+
+    # Remove every CCD observation belonging to a rejected transit.
+    close_mask = ~df_clipped['transit_id'].isin(rejected_transits)
+
+    df_filtered = df_clipped.loc[close_mask].copy()
+
+    print(len(rejected_transits), 'transits rejected by the close-transit filter')
+    print(df_filtered['transit_id'].nunique(), 'transits remaining after all filters')
+
+
+    # ------------------------------------------------------------------
+    # STEP 3: AstroTransitWeightedMean
+    # ------------------------------------------------------------------
+    # Combine the remaining CCD observations into one astrometric
+    # measurement per transit.
+    #
+    # The weights are defined from the formal AL centroid uncertainties:
+    #
+    #       w_i = 1 / sigma_i^2
+    #
+    # Total weight:
+    #   W = sum(w_i)
+    # Weighted AL position:   
+    #   x_bar = sum(w_i * x_i) / W
+    # Associated uncertainty: 
+    #   sigma_x_bar = sqrt(sum(w_i^2 * sigma_i^2)) / W
+    # Since w_i = 1 / sigma_i^2, this simplifies to:
+    #   sigma_x_bar = 1 / sqrt(W)
+    #
+    # Observation time is also calculated as a weighted mean.
+    #
+    # Scan position angle is an angular quantity, so an ordinary arithmetic mean
+    # is not appropriate. Instead, use a weighted circular mean:
+    #       S = sum(w_i * sin(theta_i))
+    #       C = sum(w_i * cos(theta_i))
+    #       theta_bar = atan2(S, C)
+    #
+    # The parallax factor is a transit-level quantity in the DR4 data model, so
+    # we retain its first value within each transit.
+
+    def bin_transit(group):
+        """Calculate the weighted astrometric measurement for one transit."""
+
+        # CCD-level quantities.
+        x = group['centroid_pos_al'].to_numpy()
+        sigma = group['centroid_pos_error_al'].to_numpy()
+        t = group['obs_time_mjd'].to_numpy()
+        theta = group['scan_pos_angle'].to_numpy()
+
+        # Inverse-variance weights and their sum
+        weights = 1.0 / sigma**2
+        total_weight = np.sum(weights)
+
+        # Weighted AL centroid position
+        position = np.sum(weights * x) / total_weight
+
+        # Formal uncertainty of the weighted mean
+        position_error = 1.0 / np.sqrt(total_weight)
+
+        # Weighted mean observation time
+        mean_time = np.sum(weights * t) / total_weight
+
+        # Weighted circular mean scan position angle
+        S = np.sum(weights * np.sin(theta))
+        C = np.sum(weights * np.cos(theta))
+        mean_angle = np.arctan2(S, C)
+
+        return {
+            'transit_id': group['transit_id'].iloc[0],
+            'obs_time_mjd': mean_time,
+            'centroid_pos_al': position,
+            'centroid_pos_error_al': position_error,
+            'scan_pos_angle': mean_angle,
+            'parallax_factor_al': group['parallax_factor_al'].iloc[0],
+        }
+
+    # Produce exactly one output row per surviving transit
+    binned_df = pd.DataFrame([
+        bin_transit(group)
+        for _, group in df_filtered.groupby('transit_id', sort=False)
+    ])
+
+    # Restore chronological ordering
+    binned_df = binned_df.sort_values('obs_time_mjd', ignore_index=True)
+
+    print(len(binned_df), 'observations after binning')
+
+    # move transit_id column to last before saving
+    binned_df['transit_id'] = binned_df.pop('transit_id')
+
+    if output_file is not None:
+        file = ''.join(output_file.split('.')[:-1]) + '.bin.txt'
+        print('saving to', file)
+        save_table(file, binned_df)
+
+    return (RA, DEC), df_agis, binned_df
