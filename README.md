@@ -48,7 +48,7 @@ from pagaia import HD10180
 ### What it does
 
 This package is a simple wrapper around the Gaia archive and the many tables
-available there:
+(see [below](#my-favourite-table-is-missing)) available there:
 
 ```python
 from pagaia       import DR4_4472832822427129472  # --> gaiadr4.gaia_source
@@ -138,3 +138,23 @@ Same for information from the NSS
 ]
 ```
 
+
+---
+
+### my favourite table is missing
+
+If the table you're interested in is not yet implemented in `pagaia`, you can
+create your own "api":
+
+```py
+from pagaia._resolve import TableSpec, make_api
+
+query_one_nss_oavc_k1_a0, query_many_nss_oavc_k1_a0 = make_api(
+    None, 
+    {"DR4": TableSpec("gaiadr4.nss_orbital_alternative_validation_criteria_k1_a0")}
+)
+
+# to use
+query_one_nss_oavc_k1_a0('DR4_1701943978599634816')
+query_one_nss_oavc_k1_a0('HD12345') # example!
+```
