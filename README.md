@@ -12,11 +12,10 @@ pip install pagaia
 ```
 
 
-> **Note**
+> [!NOTE] 
 >
 > For obvious reasons, this package is currently under heavy development and
 > new releases are frequently being published. Update often!
-
 
 
 ### To use
@@ -111,6 +110,9 @@ or
 >>> gaia3.val.ra, gaia3.err.ra
 (np.float64(203.16332673930077), np.float32(0.011661524))
 ```
+
+> [!TIP]
+> Try typing `gaia3.val.[TAB]`   
 
 Same for information from the NSS
 
