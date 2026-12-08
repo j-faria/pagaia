@@ -94,6 +94,65 @@ class EpochTarget(SeriesTarget):
 
         return bin_epochs(self.data, *args, **kwargs)
 
+    @staticmethod
+    def from_table(
+        source: str | Path | 'Table',
+        release: str = "DR4",
+        table: str = "epoch_astrometry",
+    ) -> list[EpochTarget]:
+        """Create one EpochTarget per Gaia source_id in an XML table.
+
+        Parameters
+        ----------
+        source : str, Path, or astropy.table.Table
+            Gaia epoch astrometry XML file or an already-loaded Astropy table.
+        release : str
+            Gaia data release (e.g. "DR3", "DR4").
+        table : str
+            Name identifying the table.
+
+        Returns
+        -------
+        list[EpochTarget]
+            One EpochTarget per unique source_id.
+        """
+        from pathlib import Path
+        from typing import Iterable
+        import numpy as np
+        from astropy.table import Table
+
+        if isinstance(source, Table):
+            data = source
+        else:
+            data = Table.read(source, format="votable")
+
+        if "source_id" not in data.colnames:
+            raise ValueError("Input table does not contain a 'source_id' column")
+
+        source_ids = data["source_id"]
+
+        if np.any(source_ids.mask) if hasattr(source_ids, "mask") else False:
+            raise ValueError("The source_id column contains masked values")
+
+        targets = []
+
+        for source_id in dict.fromkeys(map(int, source_ids)):
+            mask = source_ids == source_id
+            epoch_data = data[mask]
+
+            targets.append(
+                EpochTarget(
+                    release=release,
+                    source_id=source_id,
+                    table=table,
+                    data=epoch_data,
+                )
+            )
+
+        return targets
+
+
+
 
 def _release_number(release: str) -> int:
     return int(release[2:])
