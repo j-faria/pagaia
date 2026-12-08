@@ -89,22 +89,21 @@ def sigma_clip_transit(group):
 
 
 
-def bin_epochs(table, output_file=None, **kwargs):
+def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False, **kwargs):
     """Bin the epoch astrometry in ``table`` (one row per transit).
 
-    ``table`` is the astropy Table from the DataLink product. Per the DR4 draft
-    data model, each row is one source_id/transit_id pair, and the per-CCD
-    columns are arrays of length 10:
+    ``table`` is the astropy Table from the DataLink product. Per the DR4 data
+    model, each row is one source_id/transit_id pair, and the per-CCD columns
+    are arrays of length 10.
 
-      obs_time_tcb (ns since J2010.0 TCB), scan_pos_angle (deg),
-      centroid_pos_al / centroid_pos_error_al (mas), used_by_agis_al,
-      calculated_pos_ac, colour_factor_al ...
+    If `output_file` is provided, this function saves two CSV files with values
+    before and after binning.
 
-    while obs_time_bary_corr, zeta, parallax_factor_al/ac and
-    nu_eff_used_in_astrometry are per transit. ra0, dec0 and
-    agis_source_excess_noise are per source (repeated on every row).
+    Output times are in Reduced Julian days. Scale is TCB, unless
+    `convert_tcb_to_tdb` is True.
     """
     import pandas as pd
+    from astropy.time import Time
 
     RA, DEC = None, None
     if 'ra0' in table.meta:
@@ -121,20 +120,32 @@ def bin_epochs(table, output_file=None, **kwargs):
 
     def per_ccd(col, dtype, fill): 
         stacked = np.ma.vstack(list(table[col].values)).astype(dtype)
-        assert stacked.shape[1] == 10, 'expected SM + AF1-AF9'
+        assert stacked.shape[1] == 10, f'{col}: expected SM + AF1-AF9'
         # this would remove SM, but used_by_agis_al filter takes care of that
         # return stacked[:, 1:].filled(fill) 
         # get the stacked 10 CCD values
         return stacked.filled(fill) 
 
-    obs_time_tcb = per_ccd('obs_time_tcb', int, 0)
-    n_ccd = obs_time_tcb.shape[1] 
-
     def per_transit(values): 
         return np.repeat(values, n_ccd)
 
+    # obs_time_tcb: unit='ns' description='effective observing time as TCB'
+    obs_time_tcb = per_ccd('obs_time_tcb', int, 0)
+    n_ccd = obs_time_tcb.shape[1]
+
+    # obs_time_bary_corr: [float32] unit='ns' description='barycentric correction to obsTimeTcb'
+    obs_time_bary_corr = per_transit(table['obs_time_bary_corr']).to_numpy(np.float32)
+
+    # section 2.1 of https://www.aanda.org/articles/aa/pdf/forth/aa62807-26.pdf
+    obs_time = obs_time_tcb.ravel() + obs_time_bary_corr
+
+    R = 2400000.0
+    JD2010 = 2455197.5    # Julian Day, 1 January 2010, 00:00:00
+    RJD2010 = JD2010 - R  # Reduced Julian Day
+
     df = pd.DataFrame({
-        'obs_time_mjd':          55197.0 + obs_time_tcb.ravel() / 86400e9, 
+        # obs_time_rjd: units='reduced julian day' scale='tcb' 
+        'obs_time_rjd':          RJD2010 + obs_time.ravel() / 86400e9,
         'centroid_pos_al':       per_ccd('centroid_pos_al', float, np.nan).ravel(),
         'centroid_pos_error_al': per_ccd('centroid_pos_error_al', float, np.nan).ravel(),
         'scan_pos_angle':        np.deg2rad(per_ccd('scan_pos_angle', float, np.nan).ravel()), 
@@ -161,7 +172,13 @@ def bin_epochs(table, output_file=None, **kwargs):
     print(len(df), 'used by AGIS')
 
     # Sort 
-    df = df.sort_values('obs_time_mjd', kind='stable', ignore_index=True) 
+    df = df.sort_values('obs_time_rjd', kind='stable', ignore_index=True) 
+
+    # Change time scale from TCB to TDB
+    if convert_tcb_to_tdb:
+        df['obs_time_rjd'] = Time(
+            R + df['obs_time_rjd'], format='jd', scale='tcb'
+        ).tdb.value - R
 
     # Preserve the AGIS-selected CCD table for the function return value
     # and optional output. Following filters operate on a copy.
@@ -228,7 +245,7 @@ def bin_epochs(table, output_file=None, **kwargs):
     # At this stage, the unweighted mean is sufficient for identifying
     # temporally close pairs.
     transit_times = (
-        df_clipped.groupby('transit_id', sort=False)['obs_time_mjd']
+        df_clipped.groupby('transit_id', sort=False)['obs_time_rjd']
         .mean()
         .sort_values()
     )
@@ -293,7 +310,7 @@ def bin_epochs(table, output_file=None, **kwargs):
         # CCD-level quantities.
         x = group['centroid_pos_al'].to_numpy()
         sigma = group['centroid_pos_error_al'].to_numpy()
-        t = group['obs_time_mjd'].to_numpy()
+        t = group['obs_time_rjd'].to_numpy()
         theta = group['scan_pos_angle'].to_numpy()
 
         # Inverse-variance weights and their sum
@@ -316,7 +333,7 @@ def bin_epochs(table, output_file=None, **kwargs):
 
         return {
             'transit_id': group['transit_id'].iloc[0],
-            'obs_time_mjd': mean_time,
+            'obs_time_rjd': mean_time,
             'centroid_pos_al': position,
             'centroid_pos_error_al': position_error,
             'scan_pos_angle': mean_angle,
@@ -330,7 +347,7 @@ def bin_epochs(table, output_file=None, **kwargs):
     ])
 
     # Restore chronological ordering
-    binned_df = binned_df.sort_values('obs_time_mjd', ignore_index=True)
+    binned_df = binned_df.sort_values('obs_time_rjd', ignore_index=True)
 
     print(len(binned_df), 'observations after binning')
 
