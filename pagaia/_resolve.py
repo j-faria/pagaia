@@ -38,19 +38,13 @@ class Target:
     data: Any                   # astropy.table.Row
     meta: dict = field(default_factory=dict)
 
+    def __post_init__(self):
+        self.val = ColumnAccessor(self, "")
+        self.err = ColumnAccessor(self, "_error")
+
     @property
     def columns(self):
         return self.data.colnames
-
-    @property
-    def val(self) -> ColumnAccessor:
-        """ A shortcut `target.val.parallax` -> `target.data["parallax"]` """
-        return ColumnAccessor(self, "")
-
-    @property
-    def err(self) -> ColumnAccessor:
-        """ A shortcut `target.err.parallax` -> `target.data["parallax_error"]` """
-        return ColumnAccessor(self, "_error")
 
     @property
     def simbad_url(self):
