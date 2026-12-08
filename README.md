@@ -76,7 +76,7 @@ G = query_many([123, 456, 789])
                   solution_id : 1636464728270176263
                   designation : Gaia DR4 1712614124767394816
                     source_id : 1712614124767394816
-
+                              ⋮
 
 >>> gaia3.columns
 
