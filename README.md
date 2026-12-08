@@ -154,7 +154,6 @@ query_one_nss_oavc_k1_a0, query_many_nss_oavc_k1_a0 = make_api(
     {"DR4": TableSpec("gaiadr4.nss_orbital_alternative_validation_criteria_k1_a0")}
 )
 
-# to use
 query_one_nss_oavc_k1_a0('DR4_1701943978599634816')
 query_one_nss_oavc_k1_a0('HD12345') # example!
 ```
