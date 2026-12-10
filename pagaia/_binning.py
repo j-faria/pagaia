@@ -20,6 +20,15 @@ def save_table(filename, df):
     np.savetxt(filename, df.to_records(index=False), fmt=fmt,
                header=' '.join(df.columns))
 
+# Source - https://stackoverflow.com/a/5917395
+# Posted by eyquem, modified by community. See post 'Timeline' for change history
+# Retrieved 2026-12-08, License - CC BY-SA 3.0
+def line_prepender(filename, line):
+    with open(filename, 'r+') as f:
+        content = f.read()
+        f.seek(0, 0)
+        f.write(line.rstrip('\r\n') + '\n' + content)
+
 
 
 # ------------------------------------------------------------------
@@ -89,7 +98,8 @@ def sigma_clip_transit(group):
 
 
 
-def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False, **kwargs):
+def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False, 
+               write_ra_dec=True, **kwargs):
     """Bin the epoch astrometry in ``table`` (one row per transit).
 
     ``table`` is the astropy Table from the DataLink product. Per the DR4 data
@@ -191,6 +201,10 @@ def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False, **kwargs):
     if output_file is not None:
         print('saving to', output_file)
         save_table(output_file, df_agis)
+        if write_ra_dec:
+            line_prepender(output_file, f'# RA: {RA[0]}')
+            line_prepender(output_file, f'# DEC: {DEC[0]}')
+
 
     # STEP 1: AstroTransitSigmaClipping
     # ---------------------------------
@@ -358,5 +372,8 @@ def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False, **kwargs):
         file = ''.join(output_file.split('.')[:-1]) + '.bin.txt'
         print('saving to', file)
         save_table(file, binned_df)
+        if write_ra_dec:
+            line_prepender(file, f'# RA: {RA[0]}')
+            line_prepender(file, f'# DEC: {DEC[0]}')
 
     return (RA, DEC), df_agis, binned_df
