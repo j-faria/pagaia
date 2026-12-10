@@ -114,6 +114,7 @@ def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False,
     """
     import pandas as pd
     from astropy.time import Time
+    from astropy.units import deg
 
     RA, DEC = None, None
     if 'ra0' in table.meta:
@@ -123,9 +124,9 @@ def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False,
         
     table = table.to_pandas()
     if RA is None:
-        RA = table['ra0'].values[0]
+        RA = table['ra0'].values[0], deg
     if DEC is None:
-        DEC = table['dec0'].values[0]
+        DEC = table['dec0'].values[0], deg
 
 
     def per_ccd(col, dtype, fill): 
