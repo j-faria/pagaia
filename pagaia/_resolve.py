@@ -82,11 +82,67 @@ class SeriesTarget(Target):
 class EpochTarget(SeriesTarget):
     """Epoch astrometry: one row per transit of the source."""
 
-    def bin(self, *args, **kwargs):
-        """Bin the epoch astrometry; see :func:`pagaia._binning.bin_epochs`."""
-        from ._binning import bin_epochs
+    def bin(self, output_file=None, write_ra_dec=True, _OLD=False, **kwargs):
+        """
+        Bin the epoch astrometry per transit. By default this uses the algortihm 
+        from the nsstoolsdr4 package.
+        If `output_file` is provided, the binned data are written there (no
+        check if file exists!).
+        If `write_ra_dec`, the coordinates are included in the file too.
+        """
+        from nsstoolsdr4 import create_binned_epoch_astrometry
+        from ._binning import line_prepender
 
-        return bin_epochs(self.data, *args, **kwargs)
+        if _OLD:
+            from ._binning import bin_epochs
+            return bin_epochs(self.data, output_file=output_file, **kwargs)
+
+        t = self.data.copy()
+
+        if 'source_id' not in t.columns:
+            t['source_id'] = self.source_id
+
+        if 'ra0' not in t.columns:
+            if 'ra0' in t.meta:
+                t['ra0'] = t.meta['ra0'][0]
+            else:
+                raise ValueError('table is missing `ra0` column or metadata')
+        if 'dec0' not in t.columns:
+            if 'dec0' in t.meta:
+                t['dec0'] = t.meta['dec0'][0]
+            else:
+                raise ValueError('table is missing `dec0` column or metadata')
+
+        RA = t['ra0'][0]
+        DEC = t['dec0'][0]
+
+        binned = create_binned_epoch_astrometry(t.to_pandas())
+
+        if output_file is not None:
+            with open(output_file, 'w') as f:
+                f.write('# ' + ' '.join([
+                    'obs_time_rjd',
+                    'centroid_pos_al',
+                    'centroid_pos_error_al',
+                    'scan_pos_angle',
+                    'parallax_factor_al',
+                    'transit_id',
+                ]) + '\n')
+
+                for i, transit in enumerate(binned.transit_id):
+                    f.write(str(binned.time_jd[i] - 24e5) + ' ')
+                    f.write(str(binned.pos_al[i]) + ' ')
+                    f.write(str(binned.pos_al_err[i]) + ' ')
+                    f.write(str(binned.scan_angle[i]) + ' ')
+                    f.write(str(binned.parallax_factor[i]) + ' ')
+                    f.write(str(binned.transit_id[i]) + '\n')
+
+            if write_ra_dec:
+                line_prepender(output_file, f'# DEC: {DEC}')
+                line_prepender(output_file, f'# RA: {RA}')
+
+        return binned
+
 
     @staticmethod
     def from_table(
