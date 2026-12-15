@@ -140,6 +140,19 @@ Same for information from the NSS
 ]
 ```
 
+---
+
+### binning epoch astrometry by transit
+
+```python
+from pagaia.epoch import DR4_1234
+
+DR4_1234.bin(output_file='DR4_1234_gaia_bin.txt')
+```
+
+This uses the excellent
+[`nsstools-dr4`](https://gitlab.obspm.fr/gaia/nsstools-dr4) package to bin the
+data with a procedure compatible with the DR4 release.
 
 ---
 
