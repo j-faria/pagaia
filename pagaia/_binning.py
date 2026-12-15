@@ -203,8 +203,8 @@ def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False,
         print('saving to', output_file)
         save_table(output_file, df_agis)
         if write_ra_dec:
-            line_prepender(output_file, f'# RA: {RA[0]}')
             line_prepender(output_file, f'# DEC: {DEC[0]}')
+            line_prepender(output_file, f'# RA: {RA[0]}')
 
 
     # STEP 1: AstroTransitSigmaClipping
@@ -374,7 +374,7 @@ def bin_epochs(table, output_file=None, convert_tcb_to_tdb=False,
         print('saving to', file)
         save_table(file, binned_df)
         if write_ra_dec:
-            line_prepender(file, f'# RA: {RA[0]}')
             line_prepender(file, f'# DEC: {DEC[0]}')
+            line_prepender(file, f'# RA: {RA[0]}')
 
     return (RA, DEC), df_agis, binned_df
