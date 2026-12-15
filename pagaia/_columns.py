@@ -5,11 +5,9 @@ import difflib
 
 
 class ColumnAccessor:
-    """``target.val.parallax`` -> ``target.data["parallax"]``.
-
-    With ``suffix="_error"`` the same attribute gives the uncertainty column,
-    so ``target.err.parallax`` -> ``target.data["parallax_error"]``.
-    Values are returned exactly as stored in the table (masked entries stay masked).
+    """
+    target.val.parallax -> target.data["parallax"]
+    target.err.parallax -> target.data["parallax_error"]
     """
 
     __slots__ = ("_target", "_suffix")
