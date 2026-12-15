@@ -16,6 +16,7 @@ dependencies = [
     "scipy",
     "astropy",
     "astroquery>=0.4.8",
+    "nsstools-dr4",
 ]
 
 dynamic = ["version"]
